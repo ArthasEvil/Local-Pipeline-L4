@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-"""
-pipeline.py — оркестратор генерации ролика. Полностью автономно, без
-внешних API/квот.
-
-Qwen (Ollama, сценарий по сценам)
-  -> FLUX.1-dev + style-LoRA + PuLID/IP-Adapter (референс персонажа) -> кадры сцен
-  -> ffmpeg zoompan (дёшево) ИЛИ Wan 2.2 I2V (дорого, только hero-сцены)
-  -> XTTS-v2 (голос, сохранённый speaker_wav)
-  -> faster-whisper (word-level таймкоды)
-  -> ffmpeg ASS burn + финальная сборка + серийный intro/outro
-
-Ключевые отличия от v1:
-- Никакого локального FLUX/LoRA/PuLID/IP-Adapter — консистентность персонажа
-  и стиль закрывает FLUX + style-LoRA + PuLID/IP-Adapter через reference-image conditioning.
-- Реестр персонажей (characters/registry.json) — один раз генеришь reference
-  sheet персонажа, переиспользуешь во всех роликах серии.
-- Флаг --quality fast|max переключает число шагов/guidance генерации FLUX
-  (больше шагов + upscale на max) и долю hero-сцен на Wan, не трогая код.
-- Resume: прогресс сцены сохраняется в state/<run_id>.json, повторный запуск
-  с тем же --run-id продолжает с места обрыва (VM отвалилась — не начинаем
-  ролик с нуля).
-- Серии (--series) — у каждой категории свой intro/outro темплейт и цветовая
-  плашка, чтобы зритель узнавал линейку с первого кадра.
-
-Запуск:
-  python3 pipeline.py --topic "Икар и крылья из воска" --series mythology \
-      --duration 90 --quality fast --character icarus_default
-"""
 
 import os
 import io
@@ -43,9 +15,6 @@ from diffusers import FluxPipeline
 from tenacity import retry, stop_after_attempt, wait_exponential
 from PIL import Image
 
-# ============================================================
-# Пути и конфиг
-# ============================================================
 ROOT = Path(__file__).parent
 ASSETS = ROOT / "assets"
 SCENES = ROOT / "scenes"
@@ -61,12 +30,8 @@ for d in (ASSETS, SCENES, OUTPUT, CHARACTERS_DIR, STATE_DIR, SERIES_DIR):
 
 VOICE_SAMPLE = Path(os.environ.get("VOICE_SAMPLE", ASSETS / "voice_sample.wav"))
 
-# Текст (сценарий) — локальный Qwen через Ollama. Полностью автономно,
-# без внешних API и квот.
 QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen2.5:32b")
 
-# Картинки — локальный FLUX.1-dev + style-LoRA + PuLID/IP-Adapter для
-# консистентности персонажа. Полностью автономно, без внешних API/квот.
 STYLE_LORA = MODELS / "loras" / "style_lora.safetensors"
 IMAGE_STEPS = int(os.environ.get("IMAGE_STEPS", "28"))
 IMAGE_GUIDANCE = float(os.environ.get("IMAGE_GUIDANCE", "3.5"))
@@ -83,9 +48,8 @@ _flux_pipe = None
 _character_pipe = None
 _use_pulid = False
 
-
 def get_flux_pipeline():
-    """Ленивая загрузка FLUX — грузим один раз на весь прогон, не на каждую сцену."""
+
     global _flux_pipe, _character_pipe, _use_pulid
     if _flux_pipe is not None:
         return _flux_pipe, _character_pipe, _use_pulid
@@ -102,7 +66,7 @@ def get_flux_pipeline():
     try:
         import sys
         sys.path.insert(0, str(REPOS / "PuLID"))
-        from pulid_flux import PuLIDPipeline  # имя модуля сверить в актуальном репо PuLID
+        from pulid_flux import PuLIDPipeline  
         character_pipe = PuLIDPipeline(base_pipe=pipe, weights_dir=str(MODELS / "pulid"))
         _flux_pipe, _character_pipe, _use_pulid = pipe, character_pipe, True
     except Exception as e:
@@ -111,7 +75,6 @@ def get_flux_pipeline():
         _flux_pipe, _character_pipe, _use_pulid = pipe, None, False
 
     return _flux_pipe, _character_pipe, _use_pulid
-
 
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=3, max=30))
 def _generate_image(prompt: str, ref_image_path: Optional[Path] = None) -> Image.Image:
@@ -132,10 +95,6 @@ def _generate_image(prompt: str, ref_image_path: Optional[Path] = None) -> Image
             prompt=prompt, num_inference_steps=IMAGE_STEPS, guidance_scale=IMAGE_GUIDANCE,
         ).images[0]
 
-
-# ============================================================
-# Структуры данных
-# ============================================================
 @dataclass
 class Scene:
     index: int
@@ -144,8 +103,7 @@ class Scene:
     is_hero: bool = False
     image_path: Optional[str] = None
     video_path: Optional[str] = None
-    status: str = "pending"  # pending -> image_done -> anim_done
-
+    status: str = "pending"  
 
 @dataclass
 class Spec:
@@ -170,17 +128,11 @@ class Spec:
         spec.scenes = scenes
         return spec
 
-
-# ============================================================
-# State / resume
-# ============================================================
 def state_path(run_id: str) -> Path:
     return STATE_DIR / f"{run_id}.json"
 
-
 def save_state(spec: Spec):
     state_path(spec.run_id).write_text(spec.to_json(), encoding="utf-8")
-
 
 def load_state(run_id: str) -> Optional[Spec]:
     p = state_path(run_id)
@@ -188,13 +140,8 @@ def load_state(run_id: str) -> Optional[Spec]:
         return None
     return Spec.from_json(json.loads(p.read_text(encoding="utf-8")))
 
-
-# ============================================================
-# Реестр персонажей — один раз генерим reference sheet, переиспользуем
-# ============================================================
 def character_registry_path() -> Path:
     return CHARACTERS_DIR / "registry.json"
-
 
 def load_character_registry() -> dict:
     p = character_registry_path()
@@ -202,21 +149,13 @@ def load_character_registry() -> dict:
         return json.loads(p.read_text(encoding="utf-8"))
     return {}
 
-
 def save_character_registry(reg: dict):
     character_registry_path().write_text(
         json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-
 def create_character(character_id: str, description: str) -> Path:
-    """
-    Генерирует reference sheet персонажа (фронт + 45° + профиль в одном кадре)
-    один раз локально через FLUX, сохраняет в characters/<id>.png, регистрирует
-    в registry.json. Это единственный кадр, к которому будут "привязываться"
-    все остальные через PuLID/IP-Adapter — стоит генерить с чуть большим числом
-    шагов, чем обычные сцены.
-    """
+
     reg = load_character_registry()
     if character_id in reg:
         print(f"[character] '{character_id}' уже в реестре -> {reg[character_id]['path']}")
@@ -238,10 +177,6 @@ def create_character(character_id: str, description: str) -> Path:
     print(f"[character] '{character_id}' создан -> {out_path}")
     return out_path
 
-
-# ============================================================
-# Серийные intro/outro темплейты
-# ============================================================
 DEFAULT_SERIES_TEMPLATES = {
     "mythology": {
         "intro_prompt": "Ornate title card, ancient Greek marble motif, gold "
@@ -265,7 +200,6 @@ DEFAULT_SERIES_TEMPLATES = {
     },
 }
 
-
 def get_series_template(series: str) -> dict:
     templates_file = SERIES_DIR / "templates.json"
     if templates_file.exists():
@@ -274,10 +208,6 @@ def get_series_template(series: str) -> dict:
             return custom[series]
     return DEFAULT_SERIES_TEMPLATES.get(series, DEFAULT_SERIES_TEMPLATES["original"])
 
-
-# ============================================================
-# Шаг 1. Генерация спек-документа — локальный Qwen (Ollama)
-# ============================================================
 def _spec_prompt(series: str, topic: str, n_scenes: int, duration_sec: int) -> str:
     return f"""Ты — сценарист коротких притч в стиле мифов, истории и духовных
 историй для видео. Серия: "{series}". Тема: "{topic}"
@@ -290,27 +220,24 @@ def _spec_prompt(series: str, topic: str, n_scenes: int, duration_sec: int) -> s
      освещение, настроение, без упоминания стиля рисовки"}}
 ]"""
 
-
 def _parse_scenes_json(raw: str) -> list:
     raw = raw.strip().strip("`")
     if raw.lower().startswith("json"):
         raw = raw[4:]
-    # Qwen иногда добавляет рассуждения до/после JSON — вырезаем по первой [ и последней ]
+    
     start, end = raw.find("["), raw.rfind("]")
     if start == -1 or end == -1:
         raise ValueError(f"Не нашёл JSON-массив в ответе модели:\n{raw[:500]}")
     return json.loads(raw[start:end + 1])
 
-
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=2, min=4, max=30))
 def _generate_spec_qwen(prompt: str) -> list:
-    """Локальная генерация через Ollama. Требует: ollama pull qwen2.5:32b (или указанную в QWEN_MODEL)."""
+
     result = subprocess.run(
         ["ollama", "run", QWEN_MODEL, prompt],
         capture_output=True, text=True, timeout=300, check=True,
     )
     return _parse_scenes_json(result.stdout)
-
 
 def generate_spec(run_id: str, topic: str, series: str, duration_sec: int,
                    character_id: Optional[str], quality: str) -> Spec:
@@ -333,10 +260,6 @@ def generate_spec(run_id: str, topic: str, series: str, duration_sec: int,
         character_id=character_id, quality=quality, scenes=scenes,
     )
 
-
-# ============================================================
-# Шаг 2. FLUX Image: кадры сцен (с привязкой к референсу персонажа)
-# ============================================================
 def generate_scene_images(spec: Spec):
     ref_image_path = None
     if spec.character_id:
@@ -365,13 +288,9 @@ def generate_scene_images(spec: Spec):
 
         scene.image_path = str(out_path)
         scene.status = "image_done"
-        save_state(spec)  # чекпоинт после каждой сцены — resume-safe
+        save_state(spec)  
         print(f"[image] сцена {scene.index}/{len(spec.scenes)-1} готова -> {out_path}")
 
-
-# ============================================================
-# Шаг 3. Анимация: zoompan (дёшево) или Wan 2.2 (hero-сцены)
-# ============================================================
 def animate_zoompan(scene: Scene, seconds: float = 6.0) -> Path:
     out_path = SCENES / f"scene_{scene.index:03d}_anim.mp4"
     zoom_expr = "min(zoom+0.0015,1.15)"
@@ -384,7 +303,6 @@ def animate_zoompan(scene: Scene, seconds: float = 6.0) -> Path:
     subprocess.run(cmd, check=True, capture_output=True)
     return out_path
 
-
 def animate_wan(scene: Scene, seconds: float = 5.0) -> Path:
     out_path = SCENES / f"scene_{scene.index:03d}_anim.mp4"
     cmd = [
@@ -393,12 +311,11 @@ def animate_wan(scene: Scene, seconds: float = 5.0) -> Path:
         "--ckpt_dir", str(MODELS / "wan2.2-i2v"),
         "--image", scene.image_path,
         "--prompt", scene.visual_prompt,
-        "--frame_num", str(int(seconds * 16)),  # уточнить fps модели в её README
+        "--frame_num", str(int(seconds * 16)),  
         "--save_file", str(out_path),
     ]
     subprocess.run(cmd, check=True)
     return out_path
-
 
 def animate_scenes(spec: Spec):
     for scene in spec.scenes:
@@ -416,10 +333,6 @@ def animate_scenes(spec: Spec):
         scene.status = "anim_done"
         save_state(spec)
 
-
-# ============================================================
-# Шаг 4. Intro/outro серии
-# ============================================================
 def generate_intro_outro(spec: Spec) -> tuple[Path, Path]:
     template = get_series_template(spec.series)
 
@@ -438,7 +351,6 @@ def generate_intro_outro(spec: Spec) -> tuple[Path, Path]:
         "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(intro_video)
     ], check=True, capture_output=True)
 
-    # outro — переиспользуем intro-кадр с затемнением как простой, дешёвый вариант
     outro_video = SCENES / f"{spec.run_id}_outro.mp4"
     subprocess.run([
         "ffmpeg", "-y", "-loop", "1", "-i", str(intro_img_path),
@@ -448,10 +360,6 @@ def generate_intro_outro(spec: Spec) -> tuple[Path, Path]:
 
     return intro_video, outro_video
 
-
-# ============================================================
-# Шаг 5. XTTS-v2: озвучка
-# ============================================================
 def synthesize_voice(spec: Spec) -> Path:
     from TTS.api import TTS
 
@@ -467,10 +375,6 @@ def synthesize_voice(spec: Spec) -> Path:
     )
     return out_path
 
-
-# ============================================================
-# Шаг 6. faster-whisper: субтитры со словными таймкодами
-# ============================================================
 def generate_subtitles(spec: Spec, audio_path: Path) -> Path:
     from faster_whisper import WhisperModel
 
@@ -479,7 +383,7 @@ def generate_subtitles(spec: Spec, audio_path: Path) -> Path:
 
     template = get_series_template(spec.series)
     accent = template["accent_color"].lstrip("#")
-    # ASS цвет в формате &HBBGGRR& — переворачиваем из hex RRGGBB
+    
     ass_color = f"&H00{accent[4:6]}{accent[2:4]}{accent[0:2]}&"
 
     ass_path = OUTPUT / f"{spec.run_id}_subs.ass"
@@ -513,10 +417,6 @@ Format: Layer, Start, End, Style, Text
     ass_path.write_text("".join(lines), encoding="utf-8")
     return ass_path
 
-
-# ============================================================
-# Шаг 7. Финальная сборка
-# ============================================================
 def assemble_final(spec: Spec, voice_path: Path, subs_path: Path,
                     intro: Path, outro: Path) -> Path:
     concat_list = OUTPUT / f"{spec.run_id}_concat.txt"
@@ -543,10 +443,6 @@ def assemble_final(spec: Spec, voice_path: Path, subs_path: Path,
 
     return final_path
 
-
-# ============================================================
-# main
-# ============================================================
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--topic", required=True)
@@ -602,7 +498,6 @@ def main():
     final_path = assemble_final(spec, voice_path, subs_path, intro, outro)
 
     print(f"\n✅ ГОТОВО: {final_path}")
-
 
 if __name__ == "__main__":
     main()

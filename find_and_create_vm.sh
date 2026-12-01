@@ -1,55 +1,22 @@
 #!/usr/bin/env bash
-# ============================================================
-# find_and_create_vm.sh — умный поиск свободной зоны под L4 и создание VM.
-#
-# Логика (не тупой перебор по одной зоне за раз):
-#   1. Проверяет авторизацию в gcloud, логинит если нужно.
-#   2. Спрашивает у Google, в каких зонах ВООБЩЕ поддерживается L4
-#      (accelerator-types list — это реальные данные, не угадывание).
-#   3. Спрашивает у Google квоту NVIDIA_L4_GPUS по каждому региону —
-#      отсеивает зоны, где квоты просто нет (тоже реальные данные).
-#   4. По оставшимся кандидатам — ПАРАЛЛЕЛЬНО (не по очереди!) пытается
-#      создать VM. Zonal capacity (ZONE_RESOURCE_POOL_EXHAUSTED) Google
-#      не отдаёт заранее ни по какому API — это выясняется только в
-#      момент попытки создания, поэтому единственный быстрый способ —
-#      бить во все квотированные зоны одновременно и брать первую,
-#      что ответила успехом.
-#   5. Как только одна зона создала VM — останавливает попытки в
-#      остальных и удаляет случайные "полу-созданные" дубликаты, если
-#      вдруг успели проскочить две.
-#
-# Запуск:
-#   bash find_and_create_vm.sh
-#
-# Настройки — через переменные окружения или правь блок CONFIG ниже.
-# ============================================================
-set -uo pipefail  # без -e: нам нужно ловить неудачные попытки создания, не падая
 
-# ------------------------------------------------------------
-# CONFIG
-# ------------------------------------------------------------
+set -uo pipefail
+
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
 INSTANCE_NAME="${INSTANCE_NAME:-aipipe-l4-vm}"
-MACHINE_TYPE="${MACHINE_TYPE:-g2-standard-8}"       # стандартная связка под 1x L4
+MACHINE_TYPE="${MACHINE_TYPE:-g2-standard-8}"
 ACCELERATOR_TYPE="${ACCELERATOR_TYPE:-nvidia-l4}"
 ACCELERATOR_COUNT="${ACCELERATOR_COUNT:-1}"
-IMAGE_FAMILY="${IMAGE_FAMILY:-common-gpu}"          # образ с преднакаченными GPU-драйверами
+IMAGE_FAMILY="${IMAGE_FAMILY:-common-gpu}"
 IMAGE_PROJECT="${IMAGE_PROJECT:-deeplearning-platform-release}"
 BOOT_DISK_SIZE="${BOOT_DISK_SIZE:-200GB}"
-# Если уже делал custom image (см. README) — впиши сюда вместо common-gpu:
-# CUSTOM_IMAGE="ai-pipeline-base"
 
-# Ограничим кандидатов конкретными регионами, если знаешь, что тебе нужны
-# именно они (пусто = искать по всем регионам, где Google предлагает L4)
-PREFERRED_REGIONS="${PREFERRED_REGIONS:-}"          # напр. "us-central1 us-east4 europe-west4"
+PREFERRED_REGIONS="${PREFERRED_REGIONS:-}"
 
 LOG() { echo -e "\n\033[1;32m[VM-FINDER]\033[0m $1"; }
 WARN() { echo -e "\033[1;33m[warn]\033[0m $1"; }
 FAIL() { echo -e "\033[1;31m[ОШИБКА]\033[0m $1"; exit 1; }
 
-# ------------------------------------------------------------
-# 1. Авторизация
-# ------------------------------------------------------------
 LOG "Проверяю авторизацию в gcloud"
 ACTIVE_ACCOUNT="$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null)"
 if [ -z "$ACTIVE_ACCOUNT" ]; then
@@ -64,9 +31,6 @@ if [ -z "$PROJECT_ID" ]; then
 fi
 LOG "Проект: $PROJECT_ID"
 
-# ------------------------------------------------------------
-# 2. Спрашиваем у Google, где вообще есть L4 (реальные данные)
-# ------------------------------------------------------------
 LOG "Запрашиваю у Google список зон, где поддерживается $ACCELERATOR_TYPE"
 ALL_L4_ZONES="$(gcloud compute accelerator-types list \
   --filter="name=${ACCELERATOR_TYPE}" \
@@ -94,18 +58,14 @@ ZONE_COUNT=$(echo "$CANDIDATE_ZONES" | wc -w)
 LOG "Зон-кандидатов с поддержкой $ACCELERATOR_TYPE: $ZONE_COUNT"
 echo "$CANDIDATE_ZONES" | tr ' ' '\n'
 
-# ------------------------------------------------------------
-# 3. Спрашиваем у Google реальную квоту NVIDIA_L4_GPUS по региону
-#    (отсекаем зоны, где квоты просто нет — не тратим на них попытки)
-# ------------------------------------------------------------
 LOG "Проверяю квоту NVIDIA_L4_GPUS по каждому региону-кандидату"
 QUOTA_OK_ZONES=""
 CHECKED_REGIONS=""
 
 for zone in $CANDIDATE_ZONES; do
-  region="${zone%-*}"  # us-central1-a -> us-central1
+  region="${zone%-*}"
   if [[ " $CHECKED_REGIONS " == *" $region "* ]]; then
-    # регион уже проверен — если квота там была ок, добавляем зону
+
     if [[ " $QUOTA_OK_REGIONS " == *" $region "* ]]; then
       QUOTA_OK_ZONES="$QUOTA_OK_ZONES $zone"
     fi
@@ -151,9 +111,6 @@ FINAL_COUNT=$(echo "$QUOTA_OK_ZONES" | wc -l)
 LOG "Зон с реальной квотой: $FINAL_COUNT — гоню параллельные попытки создания"
 echo "$QUOTA_OK_ZONES"
 
-# ------------------------------------------------------------
-# 4. Параллельная гонка за создание VM
-# ------------------------------------------------------------
 WORKDIR="$(mktemp -d)"
 WINNER_FILE="$WORKDIR/winner.txt"
 PIDS=()
@@ -177,7 +134,7 @@ attempt_create() {
     --quiet > "$WORKDIR/log_${zone}.txt" 2>&1
 
   if [ $? -eq 0 ]; then
-    # На случай гонки — если уже кто-то выиграл, эта VM лишняя, удаляем
+
     if [ -f "$WINNER_FILE" ]; then
       WARN "VM в $zone создалась, но $(cat $WINNER_FILE) уже выиграла раньше — удаляю дубликат"
       gcloud compute instances delete "$vm_name" --zone="$zone" --quiet --project="$PROJECT_ID" &
@@ -191,7 +148,7 @@ attempt_create() {
 for zone in $QUOTA_OK_ZONES; do
   attempt_create "$zone" &
   PIDS+=($!)
-  sleep 0.3  # лёгкий разброс, чтобы не словить rate limit на API создания разом
+  sleep 0.3
 done
 
 LOG "Запущено ${#PIDS[@]} параллельных попыток. Жду первую успешную (до 3 минут)..."
@@ -217,5 +174,4 @@ else
   FAIL "Все зоны с квотой сейчас без свободных L4. Попробуй через 10-30 минут — capacity освобождается динамически, или запроси квоту в других регионах."
 fi
 
-# ждём фоновые процессы удаления дубликатов, если были
 wait

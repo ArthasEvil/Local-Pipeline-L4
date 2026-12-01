@@ -3,7 +3,6 @@ import torch
 from diffusers import FluxPipeline
 import os
 
-# --- Configuration ---
 MODEL_ID = "black-forest-labs/FLUX.1-schnell"
 PROMPT = (
     "cinematic still of a young woman with short brown hair, wearing a knitted green sweater and blue jeans, "
@@ -15,12 +14,9 @@ PROMPT = (
     "a melancholic and poetic atmosphere."
 )
 OUTPUT_FILENAME = "flux_style_test.png"
-# -------------------
 
 def main():
-    """
-    Main function to run the image generation pipeline.
-    """
+
     if not torch.cuda.is_available():
         print("❌ CUDA is not available. This script requires a GPU to run.")
         return
@@ -29,7 +25,7 @@ def main():
 
     try:
         print(f"⏳ Loading FLUX model: {MODEL_ID}...")
-        # Use bfloat16 for performance, compatible with 30-series cards
+        
         pipe = FluxPipeline.from_pretrained(
             MODEL_ID,
             torch_dtype=torch.bfloat16,
@@ -38,7 +34,7 @@ def main():
         print("✅ Model loaded successfully.")
 
         print(f"🎨 Generating image with prompt...")
-        # FLUX.schnell is designed for few steps and no guidance
+        
         image = pipe(
             prompt=PROMPT,
             num_inference_steps=8,

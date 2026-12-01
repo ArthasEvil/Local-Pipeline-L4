@@ -1,0 +1,15 @@
+config.env
+.env
+venv/
+__pycache__/
+*.pyc
+*.log
+models/
+repos/
+assets/
+characters/
+state/
+scenes/
+output/
+gpu_info.txt
+.last_vm_zone
