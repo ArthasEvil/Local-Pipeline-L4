@@ -18,22 +18,22 @@ OUTPUT_FILENAME = "flux_style_test.png"
 def main():
 
     if not torch.cuda.is_available():
-        print("❌ CUDA is not available. This script requires a GPU to run.")
+        print("CUDA is not available. This script requires a GPU to run.")
         return
 
-    print(f"✅ CUDA available. Device: {torch.cuda.get_device_name(0)}")
+    print(f"CUDA available. Device: {torch.cuda.get_device_name(0)}")
 
     try:
-        print(f"⏳ Loading FLUX model: {MODEL_ID}...")
+        print(f"Loading FLUX model: {MODEL_ID}...")
         
         pipe = FluxPipeline.from_pretrained(
             MODEL_ID,
             torch_dtype=torch.bfloat16,
         )
         pipe.to("cuda")
-        print("✅ Model loaded successfully.")
+        print("Model loaded successfully.")
 
-        print(f"🎨 Generating image with prompt...")
+        print(f"Generating image with prompt...")
         
         image = pipe(
             prompt=PROMPT,
@@ -42,10 +42,10 @@ def main():
         ).images[0]
 
         image.save(OUTPUT_FILENAME)
-        print(f"✅ Image saved successfully to: {os.path.abspath(OUTPUT_FILENAME)}")
+        print(f"Image saved successfully to: {os.path.abspath(OUTPUT_FILENAME)}")
 
     except Exception as e:
-        print(f"❌ An error occurred: {e}")
+        print(f"An error occurred: {e}")
         print("   Please ensure you have run 'pip install diffusers transformers accelerate torch' and are logged into Hugging Face ('huggingface-cli login').")
 
 if __name__ == "__main__":

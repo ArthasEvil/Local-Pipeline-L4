@@ -96,9 +96,9 @@ except Exception:
   if [ -n "$LIMIT" ] && [ "$LIMIT" -gt 0 ] 2>/dev/null; then
     QUOTA_OK_REGIONS="$QUOTA_OK_REGIONS $region"
     QUOTA_OK_ZONES="$QUOTA_OK_ZONES $zone"
-    echo "  ✅ $region — свободная квота: $LIMIT"
+    echo "  $region — свободная квота: $LIMIT"
   else
-    echo "  ⛔ $region — квоты нет или исчерпана"
+    echo "  $region — квоты нет или исчерпана"
   fi
 done
 
@@ -161,7 +161,7 @@ done
 
 if [ -f "$WINNER_FILE" ]; then
   WINNER_ZONE="$(cat "$WINNER_FILE")"
-  LOG "✅ УСПЕХ: VM '$INSTANCE_NAME' создана в зоне $WINNER_ZONE"
+  LOG "УСПЕХ: VM '$INSTANCE_NAME' создана в зоне $WINNER_ZONE"
   echo "$WINNER_ZONE" > "$HOME/aipipe/.last_vm_zone" 2>/dev/null || true
   LOG "Подключение: gcloud compute ssh $INSTANCE_NAME --zone=$WINNER_ZONE"
 else

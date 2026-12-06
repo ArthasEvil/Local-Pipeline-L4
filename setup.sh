@@ -60,7 +60,7 @@ mkdir -p "$MODELS_DIR/loras"
 if [ -n "${STYLE_LORA_URL:-}" ]; then
   wget --header="Authorization: Bearer $CIVITAI_API_KEY" -O "$MODELS_DIR/loras/style_lora.safetensors" "$STYLE_LORA_URL"
 else
-  echo "⚠ STYLE_LORA_URL пуст — впиши ссылку в config.env и перезапусти этот блок вручную"
+  echo "STYLE_LORA_URL пуст — впиши ссылку в config.env и перезапусти этот блок вручную"
 fi
 
 LOG "Клонирую FLUX IP-Adapter (XLabs-AI) и PuLID-FLUX"
@@ -72,19 +72,19 @@ pip install -r PuLID/requirements.txt || true
 
 LOG "Скачиваю веса IP-Adapter/PuLID для FLUX"
 huggingface-cli download XLabs-AI/flux-ip-adapter --local-dir "$MODELS_DIR/flux-ip-adapter"
-huggingface-cli download guozinan/PuLID --local-dir "$MODELS_DIR/pulid" || echo "⚠ проверь актуальный repo_id PuLID-FLUX на HF на момент установки"
+huggingface-cli download guozinan/PuLID --local-dir "$MODELS_DIR/pulid" || echo "проверь актуальный repo_id PuLID-FLUX на HF на момент установки"
 
 LOG "Клонирую и ставлю Wan 2.2"
 cd "$REPOS_DIR"
 [ -d Wan2.2 ] || git clone https://github.com/Wan-Video/Wan2.2.git
 pip install -r Wan2.2/requirements.txt || true
 huggingface-cli download Wan-AI/Wan2.2-I2V-A14B --local-dir "$MODELS_DIR/wan2.2-i2v" || \
-  echo "⚠ проверь актуальный repo_id Wan2.2 на HF на момент установки — мог измениться"
+  echo "проверь актуальный repo_id Wan2.2 на HF на момент установки — мог измениться"
 
 LOG "Ставлю coqui TTS (XTTS-v2)"
 pip install TTS
 python3 -c "from TTS.api import TTS; TTS('tts_models/multilingual/multi-dataset/xtts_v2')" || \
-  echo "⚠ первая инициализация XTTS скачает веса — если упало, перезапусти строку вручную"
+  echo "первая инициализация XTTS скачает веса — если упало, перезапусти строку вручную"
 
 LOG "Ставлю faster-whisper"
 pip install faster-whisper
@@ -92,14 +92,14 @@ pip install faster-whisper
 LOG "Ставлю Ollama + Qwen2.5 (локальный сценарист, TEXT_BACKEND=qwen_local по умолчанию)"
 curl -fsSL https://ollama.com/install.sh | sh
 ollama pull "${QWEN_MODEL:-qwen2.5:32b}" || {
-  echo "⚠ ${QWEN_MODEL} не встал (не хватило VRAM?) — пробую qwen2.5:14b"
+  echo "${QWEN_MODEL} не встал (не хватило VRAM?) — пробую qwen2.5:14b"
   ollama pull qwen2.5:14b
   echo "  -> если взяло 14b, поставь QWEN_MODEL=qwen2.5:14b в config.env"
 }
 
 LOG "Проверка: Qwen отвечает?"
 ollama run "${QWEN_MODEL:-qwen2.5:32b}" "Ответь одним словом: работаешь?" || \
-  echo "⚠ Qwen не ответил — проверь 'ollama list' и 'ollama serve' вручную"
+  echo "Qwen не ответил — проверь 'ollama list' и 'ollama serve' вручную"
 
 LOG "Пишу freeze зависимостей"
 pip freeze > "$PROJECT_ROOT/requirements.lock.txt"

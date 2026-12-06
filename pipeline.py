@@ -61,7 +61,7 @@ def get_flux_pipeline():
     if STYLE_LORA.exists():
         pipe.load_lora_weights(str(STYLE_LORA))
     else:
-        print(f"⚠ style-LoRA не найдена по пути {STYLE_LORA} — генерация пойдёт без неё")
+        print(f"style-LoRA не найдена по пути {STYLE_LORA} — генерация пойдёт без неё")
 
     try:
         import sys
@@ -70,7 +70,7 @@ def get_flux_pipeline():
         character_pipe = PuLIDPipeline(base_pipe=pipe, weights_dir=str(MODELS / "pulid"))
         _flux_pipe, _character_pipe, _use_pulid = pipe, character_pipe, True
     except Exception as e:
-        print(f"⚠ PuLID не поднялся ({e}) — fallback на IP-Adapter")
+        print(f"PuLID не поднялся ({e}) — fallback на IP-Adapter")
         pipe.load_ip_adapter(str(MODELS / "flux-ip-adapter"))
         _flux_pipe, _character_pipe, _use_pulid = pipe, None, False
 
@@ -267,7 +267,7 @@ def generate_scene_images(spec: Spec):
         if spec.character_id in reg:
             ref_image_path = Path(reg[spec.character_id]["path"])
         else:
-            print(f"⚠ character_id '{spec.character_id}' не найден в реестре — "
+            print(f"character_id '{spec.character_id}' не найден в реестре — "
                   f"сцены сгенерятся без привязки к референсу персонажа")
 
     for scene in spec.scenes:
@@ -497,7 +497,7 @@ def main():
     print(f"=== [{run_id}] 7/7 Финальная сборка ===")
     final_path = assemble_final(spec, voice_path, subs_path, intro, outro)
 
-    print(f"\n✅ ГОТОВО: {final_path}")
+    print(f"\nГОТОВО: {final_path}")
 
 if __name__ == "__main__":
     main()
